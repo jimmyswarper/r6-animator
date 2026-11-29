@@ -142,16 +142,23 @@ jobs:
           plutil -replace CFBundleName -string "R6 Animator" "$PL"
           plutil -replace CFBundleDisplayName -string "R6 Animator" "$PL"
           plutil -replace CFBundleIdentifier -string "io.github.jimmyswarper.r6animator" "$PL"
-          codesign --force --deep -s - "$APP"
           du -sh "$APP"
           echo "APP=$APP" >> "$GITHUB_ENV"
 
       - name: Smoke test (headless)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
           "$APP/Contents/MacOS/Blender" -b --factory-startup --python-exit-code 1 --python-expr \
             "import bpy, sys; print('R6_OK', bpy.app.version_string); sys.exit(0 if bpy.app.version[:2]==(4,5) else 1)" \
             | tee /tmp/smoke.txt
           grep -q R6_OK /tmp/smoke.txt
+
+      - name: Sign (ad-hoc, after the smoke test so no files change afterwards)
+        run: |
+          find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
+          codesign --force --deep -s - "$APP"
+          codesign -v "$APP"
 
       - name: Zip
         run: |
