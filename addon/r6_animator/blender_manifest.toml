@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+
+id = "r6_animator"
+version = "0.1.0"
+name = "R6 Animator"
+tagline = "Animator tools for Roblox R6 rigs: key poses, checks, export"
+maintainer = "R6 Animator"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+permissions = { files = "Copy the rig file into new animation files and write .rbxanim exports" }
