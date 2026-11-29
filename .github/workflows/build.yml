@@ -111,6 +111,8 @@ jobs:
 
       - name: Configure
         run: |
+          # Blender's CMake only checks that lib/macos_x64/.git exists; the cache stores libs without it
+          [ -e blender/lib/macos_x64/.git ] || touch blender/lib/macos_x64/.git
           cmake -S blender -B build -G Ninja -C r6/cmake/r6_lite.cmake
           ccache -z
 
