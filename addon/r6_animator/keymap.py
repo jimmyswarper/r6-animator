@@ -4,7 +4,7 @@ import bpy
 # (keymap name, space type, operator, key, modifiers, properties)
 BINDINGS = (
     ("Pose", "EMPTY", "r6anim.key_pose", "K", {}, {}),
-    ("Pose", "EMPTY", "r6anim.export", "E", {"ctrl": True}, {}),
+    ("Pose", "EMPTY", "r6anim.check_and_export", "E", {"ctrl": True}, {}),
     ("Pose", "EMPTY", "pose.rot_clear", "U", {}, {}),            # Eclipse: reset orientation
     ("Pose", "EMPTY", "pose.loc_clear", "P", {}, {}),            # Eclipse: reset motor position
     ("Pose", "EMPTY", "pose.paste", "V", {"ctrl": True, "shift": True}, {"flipped": True}),

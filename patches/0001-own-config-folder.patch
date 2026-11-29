@@ -1,0 +1,13 @@
+diff --git a/intern/ghost/intern/GHOST_SystemPathsCocoa.mm b/intern/ghost/intern/GHOST_SystemPathsCocoa.mm
+index 6063fc5..7c73038 100644
+--- a/intern/ghost/intern/GHOST_SystemPathsCocoa.mm
++++ b/intern/ghost/intern/GHOST_SystemPathsCocoa.mm
+@@ -27,7 +27,7 @@ static const char *GetApplicationSupportDir(const char *versionstr,
+ 
+     snprintf(tempPath,
+              len_tempPath,
+-             "%s/Blender/%s",
++             "%s/R6 Animator/%s", /* R6 Animator: own settings, separate from Blender */
+              [basePath cStringUsingEncoding:NSASCIIStringEncoding],
+              versionstr);
+   }

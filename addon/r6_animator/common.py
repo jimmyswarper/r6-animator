@@ -24,6 +24,8 @@ DEFAULTS = dict(
     export_rig="ExportArmature",
     floor_z=0.0,
     clip_tolerance=0.05,
+    level="BEGINNER",
+    show_all=False,
 )
 
 # Bone collections that hold helper bones, never keyed by hand.

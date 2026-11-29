@@ -145,12 +145,15 @@ jobs:
           du -sh "$APP"
           echo "APP=$APP" >> "$GITHUB_ENV"
 
+      - name: Add the R6 Animator UI (add-on + startup script)
+        run: bash r6/tools/overlay_app.sh "$APP"
+
       - name: Smoke test (headless)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           "$APP/Contents/MacOS/Blender" -b --factory-startup --python-exit-code 1 --python-expr \
-            "import bpy, sys; print('R6_OK', bpy.app.version_string); sys.exit(0 if bpy.app.version[:2]==(4,5) else 1)" \
+            "import bpy, sys, addon_utils; addon_utils.enable('r6_animator'); ok = bpy.app.version[:2]==(4,5) and 'check_and_export' in dir(bpy.ops.r6anim); print('R6_OK' if ok else 'R6_FAIL', bpy.app.version_string); sys.exit(0 if ok else 1)" \
             | tee /tmp/smoke.txt
           grep -q R6_OK /tmp/smoke.txt
 

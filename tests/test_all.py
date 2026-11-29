@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "addon"))
 sys.path.insert(0, os.path.join(ROOT, "app_template"))
 
 import r6_animator  # noqa: E402
-from r6_animator import checks, common, export, grid, keymap, keypose, rig  # noqa: E402
+from r6_animator import checks, common, export, grid, keymap, keypose, report, rig, shell  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="r6test_")
 results = []
@@ -25,6 +25,14 @@ results = []
 def test(fn):
     results.append(fn)
     return fn
+
+
+def set_pref(name, value):
+    """Works whether the add-on runs with real preferences (inside the app) or the fallback."""
+    common.DEFAULTS[name] = value
+    p = common.prefs()
+    if hasattr(p, "bl_rna"):
+        setattr(p, name, value)
 
 
 def ctx():
@@ -72,7 +80,7 @@ def joint_pivots_match_r6():
 
 @test
 def new_animation_copies_rig_safely():
-    common.DEFAULTS["animations_dir"] = TMP
+    set_pref("animations_dir", TMP)
     p = rig.copy_rig("My Walk!")
     assert p.endswith("My Walk.blend") and os.path.getsize(p) > 1000
     try:
@@ -182,12 +190,12 @@ def export_guardrails():
     b = arm_data.edit_bones.new("UpperTorso")
     b.tail = (0, 0, 1)
     bpy.ops.object.mode_set(mode="OBJECT")
-    common.DEFAULTS["export_rig"] = "R15Test"
+    set_pref("export_rig", "R15Test")
     try:
         errs = export.pre_export_errors(ctx())
         assert any("R15 bones" in e and "UpperTorso" in e for e in errs), errs
     finally:
-        common.DEFAULTS["export_rig"] = "ExportArmature"
+        set_pref("export_rig", "ExportArmature")
         bpy.data.objects.remove(obj)
 
 
@@ -224,9 +232,56 @@ def template_keeps_animation_workspaces():
     assert bpy.context.preferences.edit.keyframe_new_interpolation_type == "CONSTANT"
 
 
+# ---------------------------------------------------------------- phase 2 shell / plain English
+@test
+def plain_english_messages():
+    assert report.frame_ranges([9, 3, 4, 5]) == "3-5, 9"
+    rows = [(f, "FLOOR", "Left Leg", 0.4) for f in range(10, 20)] + [(20, "CLIP", "Right Arm in Torso", 0.31)]
+    out = report.describe_issues(rows)
+    assert out[0] == ("Left Leg goes 0.40 studs under the floor on frames 10-19.", 10), out
+    assert out[1] == ("Right Arm passes 0.31 studs into the Torso on frame 20.", 20), out
+    assert "Key Pose (K)" in report.friendly_error("The rig has no keys")
+    assert "loop" in report.friendly_error("Loop seam: frame 0 and frame 10 differ").lower()
+
+
+@test
+def check_finds_blockers_and_warnings():
+    clear_anim()
+    errs, warns = report.run_check(ctx())
+    assert any("nothing to export" in e for e in errs), errs
+    s, r = scene(), crig()
+    s.frame_start, s.frame_end = 0, 20
+    keypose.key_pose(s, r, 0)
+    r.pose.bones["upperarmik.R"].rotation_quaternion = Quaternion((0, 1, 0), math.radians(90))
+    keypose.key_pose(s, r, 20)
+    errs, warns = report.run_check(ctx())
+    assert errs == [], errs
+    assert any("Right Arm passes" in t for t, _ in warns), warns
+
+
+@test
+def shell_wraps_and_restores_stock_ui():
+    T = bpy.types
+    assert T.TOPBAR_HT_upper_bar.draw_left is not shell._originals[(T.TOPBAR_HT_upper_bar, "draw_left")]
+    assert shell.level() == "BEGINNER"
+    set_pref("show_all", True)
+    assert shell.level() == "ADVANCED"
+    set_pref("show_all", False)
+    set_pref("level", "INTERMEDIATE")
+    assert shell.level() == "INTERMEDIATE"
+    set_pref("level", "BEGINNER")
+    orig = shell._originals[(T.VIEW3D_MT_editor_menus, "draw")]
+    shell.unregister()
+    assert T.VIEW3D_MT_editor_menus.draw is orig
+    shell.register()
+    for op in ("check", "check_and_export", "switch_workspace", "goto_frame"):
+        assert op in dir(bpy.ops.r6anim), op
+
+
 def main():
     addon_utils.enable("bl_ext.user_default.roblox_animations_importer_exporter", default_set=False)
-    r6_animator.register()
+    if not addon_utils.check("r6_animator")[1]:  # the app turns it on itself
+        r6_animator.register()
     failed = 0
     for fn in results:
         try:
