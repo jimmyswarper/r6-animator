@@ -1,0 +1,173 @@
+# Builds R6 Animator (a trimmed Blender 4.5 LTS) for Intel Macs and uploads "R6 Animator.app".
+#
+# First run compiles everything (hours). The compiler cache is saved even if the build stops
+# early, so if a run hits the time limit, just re-run it: it picks up where it left off.
+# Push a tag like v0.2.0 to also publish a GitHub Release with the zipped app.
+name: Build R6 Animator
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "tests/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 4G
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+  CCACHE_VERSION: 4.14.3
+  NINJA_VERSION: 1.12.1
+  # Stop compiling before GitHub's 6 h job limit so the cache still gets saved.
+  BUILD_BUDGET_SECONDS: 18600
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 355
+    steps:
+      - name: Check out R6 Animator
+        uses: actions/checkout@v4
+        with:
+          path: r6
+
+      - name: Read Blender version
+        id: ver
+        run: echo "tag=$(tr -d '[:space:]' < r6/blender-version.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Machine info
+        run: |
+          sysctl -n machdep.cpu.brand_string; sysctl -n hw.ncpu; df -h "$GITHUB_WORKSPACE"
+          xcodebuild -version; cmake --version | head -1
+
+      - name: Install ninja and ccache (prebuilt, no Homebrew)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o /tmp/ninja.zip "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VERSION}/ninja-mac.zip"
+          unzip -o -q /tmp/ninja.zip -d "$RUNNER_TEMP/bin"
+          curl -fsSL -o /tmp/ccache.tgz "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-darwin.tar.gz"
+          tar -xzf /tmp/ccache.tgz -C /tmp
+          cp /tmp/ccache-${CCACHE_VERSION}-darwin/ccache "$RUNNER_TEMP/bin/"
+          chmod +x "$RUNNER_TEMP/bin/"*
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/ninja" --version; "$RUNNER_TEMP/bin/ccache" --version | head -1
+
+      - name: Clone Blender ${{ steps.ver.outputs.tag }} (shallow)
+        run: |
+          git clone --depth 1 --branch "${{ steps.ver.outputs.tag }}" \
+            https://projects.blender.org/blender/blender.git blender
+          echo "LIB_SHA=$(git -C blender ls-tree HEAD lib/macos_x64 | awk '{print $3}')" >> "$GITHUB_ENV"
+
+      - name: Restore precompiled libraries
+        id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: blender/lib/macos_x64
+          key: libs-macos_x64-${{ env.LIB_SHA }}
+
+      - name: Download precompiled libraries (Git LFS)
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          git lfs install --skip-repo
+          rm -rf blender/lib/macos_x64 && mkdir -p blender/lib/macos_x64 && cd blender/lib/macos_x64
+          git init -q
+          git remote add origin https://projects.blender.org/blender/lib-macos_x64.git
+          git fetch --depth 1 origin "$LIB_SHA"
+          git checkout -q FETCH_HEAD
+          git lfs pull
+          rm -rf .git
+          du -sh .
+
+      - name: Save precompiled libraries
+        if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: blender/lib/macos_x64
+          key: libs-macos_x64-${{ env.LIB_SHA }}
+
+      - name: Apply R6 patches
+        run: |
+          shopt -s nullglob
+          cd blender
+          for p in ../r6/patches/*.patch; do echo "applying $p"; git apply --3way "$p"; done
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ steps.ver.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-${{ steps.ver.outputs.tag }}-
+            ccache-
+
+      - name: Configure
+        run: |
+          cmake -S blender -B build -G Ninja -C r6/cmake/r6_lite.cmake
+          ccache -z
+
+      - name: Compile
+        id: compile
+        run: |
+          # perl alarm = a portable time limit (macOS has no `timeout`)
+          perl -e 'alarm shift; exec @ARGV' "$BUILD_BUDGET_SECONDS" ninja -C build -j4 install
+
+      - name: Compiler cache stats
+        if: always()
+        run: ccache -s || true
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-${{ steps.ver.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Package R6 Animator.app
+        run: |
+          APP="$GITHUB_WORKSPACE/dist/R6 Animator.app"
+          mkdir -p dist
+          ditto build/bin/Blender.app "$APP"
+          PL="$APP/Contents/Info.plist"
+          plutil -replace CFBundleName -string "R6 Animator" "$PL"
+          plutil -replace CFBundleDisplayName -string "R6 Animator" "$PL"
+          plutil -replace CFBundleIdentifier -string "io.github.jimmyswarper.r6animator" "$PL"
+          codesign --force --deep -s - "$APP"
+          du -sh "$APP"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+
+      - name: Smoke test (headless)
+        run: |
+          "$APP/Contents/MacOS/Blender" -b --factory-startup --python-exit-code 1 --python-expr \
+            "import bpy, sys; print('R6_OK', bpy.app.version_string); sys.exit(0 if bpy.app.version[:2]==(4,5) else 1)" \
+            | tee /tmp/smoke.txt
+          grep -q R6_OK /tmp/smoke.txt
+
+      - name: Zip
+        run: |
+          cd dist && ditto -c -k --sequesterRsrc --keepParent "R6 Animator.app" "R6-Animator-macos-intel.zip"
+          ls -lh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: R6-Animator-macos-intel
+          path: dist/R6-Animator-macos-intel.zip
+          retention-days: 14
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/R6-Animator-macos-intel.zip \
+            --repo "$GITHUB_REPOSITORY" --title "R6 Animator ${GITHUB_REF_NAME}" \
+            --notes "Intel Mac build on Blender $(cat r6/blender-version.txt). Unsigned: right-click the app and choose Open the first time."
